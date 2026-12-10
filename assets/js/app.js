@@ -7,7 +7,7 @@ import {
   $, el, uid, debounce, daysUntil, orderBetween, needsRebalance, ORDER_STEP, ACCENTS,
 } from './util.js';
 import { initDnd } from './dnd.js';
-import { renderBoard, setComposer, clearGrab } from './ui/board.js';
+import { renderBoard, setComposer, restoreComposerDraft, clearGrab } from './ui/board.js';
 import { renderSidebar } from './ui/sidebar.js';
 import { openTaskModal } from './ui/task-modal.js';
 import { newBoardDialog, boardSettingsDialog, shareDialog, filterDialog, shortcutsDialog } from './ui/dialogs.js';
@@ -335,6 +335,15 @@ function refreshOpenTask() {
 /* ==================================================================
    Actions
    ================================================================== */
+/** How long a new card may take to appear locally before we call the save stuck. */
+const SAVE_STALL_MS = 6000;
+
+/** True once a card we just added is in the board's task list, saved or queued. */
+const landedLocally = (columnId, title, since) => state.tasks.some((t) => (
+  t.columnId === columnId && t.title === title
+  && t.createdBy === state.user?.uid && (t.createdAt || 0) >= since - 1000
+));
+
 const sortedIn = (columnId, tasks = state.tasks) =>
   tasks.filter((t) => t.columnId === columnId).sort((a, b) => a.order - b.order);
 
@@ -458,12 +467,27 @@ const actions = {
   /* ---- tasks ---- */
   createTask: async ({ columnId, title, keepComposerOpen }) => {
     const last = sortedIn(columnId).at(-1);
+    const startedAt = Date.now();
+    // A new card normally shows up at once from the local cache, before the
+    // server has answered (offline, it waits there as a queued change). If the
+    // local cache itself stops answering, which Safari's storage can do after
+    // the page has sat in the background, the save neither finishes nor fails,
+    // and the card silently never appears. Say so, and give the text back.
+    const stall = setTimeout(() => {
+      if (landedLocally(columnId, title, startedAt)) return;
+      restoreComposerDraft(columnId, title);
+      render();
+      toast('That task didn\u2019t save: this browser\u2019s storage stopped responding. Reload and add it again.', {
+        type: 'error', duration: 20000, actionLabel: 'Reload', onAction: () => location.reload(),
+      });
+    }, SAVE_STALL_MS);
     try {
       await state.provider.createTask(state.boardId, {
         title, columnId, order: orderBetween(last?.order ?? null, null), ...donePatchFor(columnId),
       });
       if (!keepComposerOpen) setComposer(null);
     } catch (err) { errorToast(err); }
+    finally { clearTimeout(stall); }
   },
   updateTask: (taskId, patch) => state.provider.updateTask(state.boardId, taskId, patch),
   deleteTask: async (taskId, { skipConfirm = false } = {}) => {
