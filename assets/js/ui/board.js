@@ -16,6 +16,13 @@ export function setComposer(columnId) {
   composerDraft = '';
 }
 
+/** Put text back in a column's composer after a save that didn't go through. */
+export function restoreComposerDraft(columnId, text) {
+  if (composerColumnId !== columnId) composerColumnId = columnId;
+  else if (composerDraft.trim()) return;   // don't clobber what they've typed since
+  composerDraft = text;
+}
+
 export function renderBoard(mount, ctx) {
   const { state, actions } = ctx;
   const board = state.board;
